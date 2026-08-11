@@ -545,6 +545,9 @@ class IncrementalSaveService {
         List<NoteBlock> blocks = blocksJson
             .map((json) => NoteBlock.fromJson(json))
             .toList();
+        // 后端返回的块不是有序的，按 orderKey 字典序排序后再构建文档，
+        // 与保存时 generateOrderKey 生成的顺序一致。
+        blocks.sort((a, b) => (a.orderKey ?? '').compareTo(b.orderKey ?? ''));
         // 构建新文档
         Document newDoc = NoteDocumentConvert.toDocument(blocks);
         // 用事务替换当前文档内容
