@@ -108,7 +108,7 @@ Future<void> showNotebookSheet({
                         try {
                           final response = await HttpClient.instance
                               .post<String>(
-                                "/note/editNotebook",
+                                "/api/note/note/editNotebook",
                                 queryParameters: {
                                   "noteId": noteId,
                                   "notebookId": nb.id,
@@ -184,7 +184,7 @@ Future<void> showNotebookSheet({
                   }
                   final response = await HttpClient.instance
                       .post<Map<String, dynamic>>(
-                        "/notebook/add",
+                        "/api/note/notebook/add",
                         data: {
                           "name": name,
                           "description": "",

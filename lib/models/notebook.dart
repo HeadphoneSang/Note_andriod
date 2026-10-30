@@ -113,7 +113,7 @@ class Notebook {
     int size = 10,
   }) async {
     final res = await HttpClient.instance.get<Map<String, dynamic>>(
-      '/notebook/list',
+      '/api/note/notebook/list',
       queryParameters: {'page': page, 'size': size},
     );
 

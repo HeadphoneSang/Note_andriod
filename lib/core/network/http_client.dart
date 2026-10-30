@@ -188,7 +188,7 @@ class HttpClient {
   /// 建议先调用 [init] 明确配置 baseUrl。
   ///
   /// ```dart
-  /// final res = await HttpClient.instance.get('/user/info');
+  /// final res = await HttpClient.instance.get('/api/note/user/info');
   /// ```
   static HttpClient get instance {
     _instance ??= HttpClient._internal();

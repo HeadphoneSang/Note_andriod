@@ -513,7 +513,7 @@ class IncrementalSaveService {
   Future<List<Notebook>> tryLoadAllNotebooks() async {
     try {
       final response = await HttpClient.instance.get(
-        "/notebook/getNotebookList",
+        "/api/note/notebook/getNotebookList",
       );
       if (response.code == 200 && response.data != null) {
         List<dynamic> jsonList = response.data;
@@ -537,7 +537,7 @@ class IncrementalSaveService {
   Future<bool> tryLoadChunks() async {
     try {
       final response = await HttpClient.instance.get(
-        "/noteBlock/getBlocks",
+        "/api/note/noteBlock/getBlocks",
         queryParameters: {"noteId": noteId},
       );
       if (response.code == 200 && response.data != null) {
@@ -616,7 +616,7 @@ class IncrementalSaveService {
   Future<bool> tryLoadNote() async {
     try {
       final response = await HttpClient.instance.get<Map<String, dynamic>>(
-        '/note/getNote',
+        '/api/note/note/getNote',
         queryParameters: {"noteId": _noteId},
       );
       if (response.code == 200 && response.data != null) {
@@ -645,7 +645,7 @@ class IncrementalSaveService {
         "notebookId": notebookId,
       });
       final response = await HttpClient.instance.post<Map<String, dynamic>>(
-        '/note/create',
+        '/api/note/note/create',
         data: note.toJson(),
       );
       if (response.code == 200 && response.data != null) {
@@ -683,7 +683,7 @@ class IncrementalSaveService {
   Future<bool> _tryUpdateTitle(String title) async {
     try {
       final response = await HttpClient.instance.post<Map<String, dynamic>>(
-        '/note/title',
+        '/api/note/note/title',
         queryParameters: {
           "noteId": _currentNoteInfo!.id,
           "title": title,
@@ -734,7 +734,7 @@ class IncrementalSaveService {
   Future<bool> _tryUpdateSummary(String summary) async {
     try {
       final response = await HttpClient.instance.post<Map<String, dynamic>>(
-        '/note/summary',
+        '/api/note/note/summary',
         queryParameters: {
           "noteId": _currentNoteInfo!.id,
           "summary": summary,
@@ -787,7 +787,7 @@ class IncrementalSaveService {
   Future<bool> _tryUpdateIsMarked(bool isMarked) async {
     try {
       final response = await HttpClient.instance.post<Map<String, dynamic>>(
-        '/note/mark',
+        '/api/note/note/mark',
         queryParameters: {
           "noteId": _currentNoteInfo!.id,
           "isMarked": isMarked,
@@ -833,7 +833,7 @@ class IncrementalSaveService {
     cancelAll();
     try {
       final response = await HttpClient.instance.post<String>(
-        '/note/delete',
+        '/api/note/note/delete',
         queryParameters: {
           "noteId": _currentNoteInfo!.id,
           "version": _currentNoteInfo!.version,
@@ -906,7 +906,7 @@ class IncrementalSaveService {
     final failedChunkIds = <String>{};
     try {
       final response = await HttpClient.instance.post<Map<String, dynamic>>(
-        '/noteBlock/batchUpdate',
+        '/api/note/noteBlock/batchUpdate',
         data: diffBlock.toJson(),
       );
       if (response.code == 200 && response.data != null) {

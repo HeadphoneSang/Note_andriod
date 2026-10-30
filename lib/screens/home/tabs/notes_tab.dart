@@ -117,7 +117,7 @@ class _NotesTabState extends State<NotesTab>
         'notebookId': notebookId,
       };
       final res = await HttpClient.instance.get<Map<String, dynamic>>(
-        '/note/list',
+        '/api/note/note/list',
         queryParameters: params,
         cancelToken: _pageNoteCancelToken,
       );
@@ -174,7 +174,7 @@ class _NotesTabState extends State<NotesTab>
     try {
       final params = <String, dynamic>{'page': pageNumber, 'size': pageSize};
       final res = await HttpClient.instance.get<Map<String, dynamic>>(
-        '/note/notes',
+        '/api/note/note/notes',
         queryParameters: params,
         cancelToken: _pageNoteCancelToken,
       );
@@ -229,7 +229,7 @@ class _NotesTabState extends State<NotesTab>
 
     try {
       final res = await HttpClient.instance.get<Map<String, dynamic>>(
-        '/notebook/detail',
+        '/api/note/notebook/detail',
         queryParameters: {'id': notebookId},
         cancelToken: _detailCancelToken,
       );

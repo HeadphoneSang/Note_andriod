@@ -80,7 +80,7 @@ class TagService {
 
     try {
       final response = await HttpClient.instance.post<Map<String, dynamic>>(
-        '/tag/create',
+        '/api/note/tag/create',
         queryParameters: {'name': trimmed, if (color != null) 'color': color},
       );
       if (response.isSuccess && response.data != null) {
@@ -113,7 +113,7 @@ class TagService {
   Future<bool> deleteTag(int tagId) async {
     try {
       final response = await HttpClient.instance.post<String>(
-        '/tag/delete',
+        '/api/note/tag/delete',
         queryParameters: {'tagId': tagId},
       );
       if (response.code == 200) {
@@ -144,7 +144,7 @@ class TagService {
     if (noteId == null) return [];
     try {
       final response = await HttpClient.instance.get<List>(
-        '/noteTag/list',
+        '/api/note/noteTag/list',
         queryParameters: {'noteId': noteId},
       );
       if (response.isSuccess && response.data != null) {
@@ -165,7 +165,7 @@ class TagService {
 
   Future<List<Tag>> tryLoadAllUserTags() async {
     try {
-      final response = await HttpClient.instance.get<List>('/tag/list');
+      final response = await HttpClient.instance.get<List>('/api/note/tag/list');
       if (response.isSuccess && response.data != null) {
         final list = response.data!;
         _availableTags = list
@@ -293,7 +293,7 @@ class TagService {
   ) async {
     try {
       final response = await HttpClient.instance.post<Map<String, dynamic>>(
-        '/noteTag/batch',
+        '/api/note/noteTag/batch',
         data: {'noteId': noteId, ...diff.toJson()},
       );
       if (response.code == 200 && response.data != null) {

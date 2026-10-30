@@ -228,7 +228,7 @@ class NotebookSidebar extends StatelessWidget {
       }
 
       final response = await HttpClient.instance.post<Map<String, dynamic>>(
-        '/notebook/add',
+        '/api/note/notebook/add',
         data: {
           'name': name,
           'description': descCtrl.text.trim(),
