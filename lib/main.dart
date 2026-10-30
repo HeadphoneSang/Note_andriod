@@ -5,8 +5,8 @@ import 'core/store/user_store.dart';
 
 void main() {
   HttpClient.init(
-    baseUrl: 'http://47.104.25.40:8080',
-    // baseUrl: 'http://localhost:8080',
+    baseUrl: 'http://47.104.25.40',
+    // baseUrl: 'http://localhost',
     tokenProvider: TokenProvider(getToken: UserStore.provideToken),
   );
   runApp(const App());

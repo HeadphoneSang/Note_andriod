@@ -69,7 +69,7 @@ class UserStore extends ChangeNotifier {
       // 有本地 token，尝试验证是否有效，同时获取用户信息
       try {
         final response = await HttpClient.instance.get<Map<String, dynamic>>(
-          '/user/token-info',
+          '/api/auth/user/token-info',
           queryParameters: {'token': _token},
         );
 

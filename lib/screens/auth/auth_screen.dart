@@ -42,7 +42,7 @@ class _AuthScreenState extends State<AuthScreen> {
   Future<void> _fetchCaptcha() async {
     try {
       final response = await HttpClient.instance.get<Map<String, dynamic>>(
-        '/captcha',
+        '/api/auth/captcha',
       );
       if (response.code == 200 && response.data != null) {
         setState(() {
@@ -82,7 +82,7 @@ class _AuthScreenState extends State<AuthScreen> {
       final ApiResponse<Map<String, dynamic>> loginResponse = await HttpClient
           .instance
           .post(
-            '/user/login',
+            '/api/auth/user/login',
             data: {
               'account': _accountCtrl.text,
               'password': _passwordCtrl.text,

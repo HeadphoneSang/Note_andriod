@@ -46,7 +46,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Future<void> _fetchCaptcha() async {
     try {
       final response = await HttpClient.instance.get<Map<String, dynamic>>(
-        '/captcha',
+        '/api/auth/captcha',
       );
       if (response.code == 200 && response.data != null) {
         setState(() {
@@ -73,7 +73,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     try {
       final response = await HttpClient.instance.post<Map<String, dynamic>>(
-        '/user/register',
+        '/api/auth/user/register',
         data: {
           'account': _accountCtrl.text.trim(),
           'email': _emailCtrl.text.trim(),
