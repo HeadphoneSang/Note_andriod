@@ -88,7 +88,13 @@ class UserStore extends ChangeNotifier {
   bool get isLoggedIn => _isLoggedIn;
   bool get initialized => _initialized;
 
-  /// 启动时调用：从本地恢复凭证，校验/刷新后恢复登录状态
+  /// 启动时调用：从本地恢复凭证，刷新后恢复登录状态
+  ///
+  /// 双 token 凭证齐全时**直接走 refresh 恢复**（不走 validate）：
+  /// - refresh 是网关白名单接口，不会被 Bearer 校验拦截，也不会与
+  ///   HttpClient 的 401 自动刷新重发机制叠加成双重刷新；
+  /// - 成功即拿到新鲜 accessToken，避免恢复后首个业务请求立刻触发刷新；
+  /// - 失败（REFRESH_TOKEN_INVALID/REPLAYED）则清凭证回登录页。
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     _accessToken = prefs.getString(_aTokenKey);
@@ -96,18 +102,23 @@ class UserStore extends ChangeNotifier {
     _sessionId = prefs.getString(_sessionIdKey);
     _user = _restoreUserInfo(prefs.getString(_userInfoKey));
 
-    if (_accessToken != null) {
+    if (_refreshToken != null && _sessionId != null && _user != null) {
+      // 双 token 凭证齐全 → refresh 换新并恢复登录
+      final newToken = await refreshAccessToken();
+      if (newToken != null) {
+        _isLoggedIn = true;
+        debugPrint('[UserStore] init() — 通过 refreshToken 恢复登录');
+      }
+    } else if (_accessToken != null) {
+      // 旧版单 token 残留（无 refreshToken/sessionId）→ validate 兼容恢复
       await _validateAccessToken();
-    } else if (_refreshToken != null) {
-      // 无 access 但残留 refresh（异常状态），直接尝试刷新恢复
-      await _tryRestoreByRefresh();
     }
     _initialized = true;
     debugPrint('[UserStore] init() — isLoggedIn=$_isLoggedIn');
     notifyListeners();
   }
 
-  /// 用 validate 接口校验本地 accessToken
+  /// 旧版单 token 凭证的兼容恢复路径（仅当本地无 refreshToken 时使用）
   Future<void> _validateAccessToken() async {
     final response = await HttpClient.instance.get<Map<String, dynamic>>(
       '/api/auth/user/token/validate',
@@ -119,26 +130,12 @@ class UserStore extends ChangeNotifier {
       await _persistCredentials();
       debugPrint('[UserStore] init() — token 验证通过');
     } else if (response.code == 401) {
-      if (AuthErrorCodes.shouldRefresh(response.err)) {
-        // access 过期但 refresh 可能仍有效 → 无感刷新恢复
-        await _tryRestoreByRefresh();
-      } else {
-        // 会话失效 / 账号锁定等不可恢复情况
-        debugPrint('[UserStore] init() — token 失效: ${response.err}');
-        await _clearCredentials();
-      }
+      // 无 refreshToken 兜底，401 即不可恢复
+      debugPrint('[UserStore] init() — token 失效: ${response.err}');
+      await _clearCredentials();
     } else {
       // 网络异常等：保留凭证（下次启动再验），本次按未登录处理
       debugPrint('[UserStore] init() — 验证 token 失败: ${response.message}');
-    }
-  }
-
-  /// 刷新恢复：凭证齐全且 refresh 成功 → 登录态恢复
-  Future<void> _tryRestoreByRefresh() async {
-    final newToken = await refreshAccessToken();
-    if (newToken != null) {
-      _isLoggedIn = true;
-      debugPrint('[UserStore] init() — 通过 refreshToken 恢复登录');
     }
   }
 
