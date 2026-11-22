@@ -21,6 +21,8 @@ class ApiResponse<T> {
   /// 业务状态码（通常是后端 JSON 里的 "code" 字段，如 200/400/500）
   final int? code;
 
+  final String? err;
+
   /// 后端返回的提示消息（通常是后端 JSON 里的 "message" 字段）
   final String? message;
 
@@ -32,6 +34,7 @@ class ApiResponse<T> {
 
   const ApiResponse({
     this.code,
+    this.err,
     this.message,
     this.data,
     required this.isSuccess,
@@ -40,24 +43,36 @@ class ApiResponse<T> {
   /// 快速创建一个成功响应
   ///
   /// 用法: ApiResponse.success(data)
-  factory ApiResponse.success(T? data, {int? code, String? message}) {
+  factory ApiResponse.success(
+    T? data, {
+    int? code,
+    String? message,
+    String? err,
+  }) {
     return ApiResponse(
       isSuccess: true,
       data: data,
       code: code,
       message: message,
+      err: err,
     );
   }
 
   /// 快速创建一个失败响应
   ///
   /// 用法: ApiResponse.failure(message: '网络异常')
-  factory ApiResponse.failure({int? code, String? message, T? data}) {
+  factory ApiResponse.failure({
+    int? code,
+    String? message,
+    String? err,
+    T? data,
+  }) {
     return ApiResponse(
       isSuccess: false,
       data: data,
       code: code,
       message: message ?? '请求失败',
+      err: err,
     );
   }
 
@@ -375,6 +390,7 @@ class HttpClient {
       // 标准 JSON 响应体：{ "code": 200, "message": "ok", "data": ... }
       return ApiResponse<T>(
         isSuccess: true,
+        err: data['err'] as String?,
         code: data['code'] as int? ?? response.statusCode,
         message: data['message'] as String?,
         data: data['data'] as T?,
@@ -391,7 +407,7 @@ class HttpClient {
   ApiResponse<T> _handleDioError<T>(DioException e) {
     String message;
     int? statusCode;
-
+    String? errCode;
     switch (e.type) {
       case DioExceptionType.connectionTimeout:
         message = '连接超时'; // 客户端发出请求后，规定时间内没连上服务器
@@ -407,8 +423,10 @@ class HttpClient {
           // 如果后端返回了 JSON 错误体，优先取其中的 message 字段
           message =
               body['message'] as String? ?? _httpStatusMessage(statusCode);
+          errCode = body['err'] as String? ?? '';
         } else {
           message = _httpStatusMessage(statusCode);
+          errCode = '';
         }
       case DioExceptionType.cancel:
         message = '请求已取消'; // 主动调用了 cancelToken.cancel()
@@ -420,7 +438,11 @@ class HttpClient {
         message = '网络异常'; // 兜底：未知错误类型
     }
 
-    return ApiResponse<T>.failure(code: statusCode, message: message);
+    return ApiResponse<T>.failure(
+      code: statusCode,
+      message: message,
+      err: errCode,
+    );
   }
 
   /// HTTP 状态码 → 中文说明

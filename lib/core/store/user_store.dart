@@ -38,7 +38,8 @@ class UserInfo {
 /// 全局用户状态管理
 /// 用 `context.read<UserStore>()` 读取，`context.watch<UserStore>()` 监听变化
 class UserStore extends ChangeNotifier {
-  static const _kTokenKey = 'user_token';
+  static const _aTokenKey = 'access_token';
+  static const _refreshTokenKey = 'refresh_token';
 
   /// 全局引用，供 HttpClient 的 TokenProvider 静态调用
   static UserStore? _instance;
@@ -63,16 +64,15 @@ class UserStore extends ChangeNotifier {
   /// 启动时调用：从本地读取 token，恢复登录状态
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
-    _token = prefs.getString(_kTokenKey);
+    _token = prefs.getString(_aTokenKey);
 
     if (_token != null) {
       // 有本地 token，尝试验证是否有效，同时获取用户信息
       try {
         final response = await HttpClient.instance.get<Map<String, dynamic>>(
-          '/api/auth/user/token-info',
+          '/api/auth/user/token/validate',
           queryParameters: {'token': _token},
         );
-
         if (response.code == 200 && response.data != null) {
           // token 有效
           _user = UserInfo.fromJson(response.data!);
@@ -82,7 +82,7 @@ class UserStore extends ChangeNotifier {
           // token 失效
           debugPrint('[UserStore] init() — token 失效: ${response.message}');
           _token = null;
-          await prefs.remove(_kTokenKey);
+          await prefs.remove(_aTokenKey);
         }
       } catch (e) {
         // 网络错误（断网、超时等），不阻挡启动但也不标记登录
@@ -102,7 +102,7 @@ class UserStore extends ChangeNotifier {
 
     // 持久化 token
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kTokenKey, token);
+    await prefs.setString(_aTokenKey, token);
     debugPrint('[UserStore] login() — token 已保存到本地');
 
     notifyListeners();
@@ -116,7 +116,7 @@ class UserStore extends ChangeNotifier {
 
     // 清除本地 token
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_kTokenKey);
+    await prefs.remove(_aTokenKey);
     debugPrint('[UserStore] logout() — 本地 token 已清除');
 
     notifyListeners();
