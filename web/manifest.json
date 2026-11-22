@@ -1,6 +1,6 @@
 {
-    "name": "note_for_android",
-    "short_name": "note_for_android",
+    "name": "云笔记",
+    "short_name": "云笔记",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
