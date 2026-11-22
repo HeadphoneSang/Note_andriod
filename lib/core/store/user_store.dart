@@ -179,7 +179,8 @@ class UserStore extends ChangeNotifier {
   /// 调用后端 refresh 接口换新双 token。
   /// 成功：更新内存并持久化，返回新 accessToken；
   /// 失败：refresh 已失效（401）则清凭证返回 null，网络异常则保留凭证返回 null。
-  static Future<String?> refreshAccessToken() => _instance?._doRefresh();
+  static Future<String?> refreshAccessToken() =>
+      _instance?._doRefresh() ?? Future<String?>.value(null);
 
   /// HttpClient 侧刷新失败 / 收到不可恢复 401 时回调，强制登出回登录页
   static void forceLogout([String? err]) => _instance?._forcedLogout(err);

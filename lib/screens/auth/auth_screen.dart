@@ -60,10 +60,23 @@ class _AuthScreenState extends State<AuthScreen> {
   ) async {
     if (response.code == 200) {
       Map<String, dynamic> data = response.data!;
-      String bToken = data['token']!;
+      // 双 token 契约：{sessionId, accessToken, refreshToken, userInfo}
+      final accessToken = data['accessToken'] as String?;
+      final refreshToken = data['refreshToken'] as String?;
+      final sessionId = data['sessionId'] as String?;
       Map<String, dynamic> userInfo = data['userInfo']!;
+      if (accessToken == null ||
+          refreshToken == null ||
+          sessionId == null) {
+        throw Exception('登录响应缺少凭证字段');
+      }
       final store = context.read<UserStore>();
-      await store.login(token: bToken, user: UserInfo.fromJson(userInfo));
+      await store.login(
+        accessToken: accessToken,
+        refreshToken: refreshToken,
+        sessionId: sessionId,
+        user: UserInfo.fromJson(userInfo),
+      );
     } else if (response.code == 400) {
       final errorMessage = response.message ?? '登录失败，请检查账号和密码';
       throw Exception(errorMessage);
