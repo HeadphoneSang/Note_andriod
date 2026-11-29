@@ -70,73 +70,33 @@ void main() {
     expect(jsonDecode(prefs.getString('user_info')!)['account'], 'tester');
   });
 
-  test('init: 双 token 凭证齐全 → 直接 refresh 换新并恢复登录（不走 validate）', () async {
+  test('init: 三件套+userInfo 齐全 → 直接恢复登录态，不发任何网络请求', () async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('access_token', 'expiredAcc');
+    await prefs.setString('access_token', 'expiredAcc'); // 即使 access 已过期
     await prefs.setString('refresh_token', 'oldRef');
     await prefs.setString('session_id', 'ses1');
     await prefs.setString('user_info', jsonEncode(userInfo));
 
+    var requestCount = 0;
     adapter.responder = (options) async {
-      expect(
-        options.path,
-        '/api/auth/user/refresh',
-        reason: '凭证齐全时 init 只应调 refresh，不得再调 validate',
-      );
-      expect(options.data['refreshToken'], 'oldRef');
-      expect(options.data['sessionId'], 'ses1');
-      expect(options.data['account'], 'tester');
-      expect(options.data['userId'], 7);
-      return jsonBody({
-        'code': 200,
-        'message': '刷新成功',
-        'data': {'accessToken': 'newAcc', 'refreshToken': 'newRef'},
-      }, 200);
+      requestCount++;
+      fail('init 不得发起任何网络请求，实际请求了: ${options.path}');
     };
 
     final store = UserStore();
     await store.init();
 
     expect(store.isLoggedIn, isTrue);
-    expect(store.accessToken, 'newAcc');
-    expect(store.refreshToken, 'newRef');
-    // 换新后的双 token 已落盘
-    expect(prefs.getString('access_token'), 'newAcc');
-    expect(prefs.getString('refresh_token'), 'newRef');
-  });
-
-  test('init: 旧版仅 access_token 残留 → validate 兼容恢复', () async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('access_token', 'validAcc');
-
-    adapter.responder = (options) async {
-      expect(options.path, '/api/auth/user/token/validate');
-      expect(options.uri.queryParameters['token'], 'validAcc');
-      return jsonBody({'code': 200, 'message': 'ok', 'data': userInfo}, 200);
-    };
-
-    final store = UserStore();
-    await store.init();
-
-    expect(store.isLoggedIn, isTrue);
+    expect(store.accessToken, 'expiredAcc');
+    expect(store.refreshToken, 'oldRef');
     expect(store.user?.account, 'tester');
+    expect(requestCount, 0);
+    // access 过期与否交由首个业务请求经拦截器无感刷新兜底
   });
 
-  test('init: refresh 失效（REFRESH_TOKEN_INVALID）→ 清凭证保持未登录', () async {
+  test('init: 凭证不齐（旧版仅 access_token 残留）→ 清理凭证保持未登录', () async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('access_token', 'expiredAcc');
-    await prefs.setString('refresh_token', 'deadRef');
-    await prefs.setString('session_id', 'ses1');
-    await prefs.setString('user_info', jsonEncode(userInfo));
-
-    adapter.responder = (options) async {
-      expect(options.path, '/api/auth/user/refresh');
-      return jsonBody({
-        'code': 401,
-        'err': AuthErrorCodes.refreshTokenInvalid,
-        'message': '登录已过期，请重新登录',
-      }, 401);
-    };
+    await prefs.setString('access_token', 'legacyAcc');
 
     final store = UserStore();
     await store.init();
@@ -144,6 +104,61 @@ void main() {
     expect(store.isLoggedIn, isFalse);
     expect(store.accessToken, isNull);
     expect(prefs.getString('access_token'), isNull);
+  });
+
+  test('init 恢复登录后，业务请求 401 过期 → 拦截器刷新换新；refresh 再失效 → 强制登出', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('access_token', 'expiredAcc');
+    await prefs.setString('refresh_token', 'oldRef');
+    await prefs.setString('session_id', 'ses1');
+    await prefs.setString('user_info', jsonEncode(userInfo));
+
+    // refresh 第一次成功（换新双 token），第二次失效（模拟会话被服务端销毁）
+    var refreshCount = 0;
+    adapter.responder = (options) async {
+      switch (options.path) {
+        case '/api/note/list':
+          return jsonBody({
+            'code': 401,
+            'err': AuthErrorCodes.expiredNeedRefresh,
+          }, 401);
+        case '/api/auth/user/refresh':
+          refreshCount++;
+          if (refreshCount == 1) {
+            expect(options.data['refreshToken'], 'oldRef');
+            return jsonBody({
+              'code': 200,
+              'data': {'accessToken': 'acc2', 'refreshToken': 'ref2'},
+            }, 200);
+          }
+          return jsonBody({
+            'code': 401,
+            'err': AuthErrorCodes.refreshTokenInvalid,
+          }, 401);
+        default:
+          fail('unexpected path: ${options.path}');
+      }
+    };
+
+    final store = UserStore();
+    await store.init();
+    expect(store.isLoggedIn, isTrue); // init 不发请求，直接恢复
+
+    // 第一个业务请求：401 过期 → 拦截器刷新成功 → 重发又 401（responder 恒 401）
+    // → 重试上限不再刷新 → 按失败返回
+    final res = await HttpClient.instance.get('/api/note/list');
+    expect(res.isSuccess, isFalse);
+    expect(refreshCount, 1);
+    expect(store.accessToken, 'acc2'); // 双 token 已换新并落盘
+    expect(prefs.getString('access_token'), 'acc2');
+
+    // 第二个业务请求：再次 401 → 刷新失败（REFRESH_TOKEN_INVALID）
+    // → forceLogout 清凭证回未登录
+    final res2 = await HttpClient.instance.get('/api/note/list');
+    expect(res2.isSuccess, isFalse);
+    expect(refreshCount, 2);
+    expect(store.isLoggedIn, isFalse, reason: 'refresh 失效必须强制登出');
+    expect(store.accessToken, isNull);
     expect(prefs.getString('refresh_token'), isNull);
   });
 

@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:note_for_android/core/network/auth_error_codes.dart';
 import 'package:note_for_android/core/network/http_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -88,13 +87,12 @@ class UserStore extends ChangeNotifier {
   bool get isLoggedIn => _isLoggedIn;
   bool get initialized => _initialized;
 
-  /// 启动时调用：从本地恢复凭证，刷新后恢复登录状态
+  /// 启动时调用：纯本地恢复登录状态，**不发任何网络请求**
   ///
-  /// 双 token 凭证齐全时**直接走 refresh 恢复**（不走 validate）：
-  /// - refresh 是网关白名单接口，不会被 Bearer 校验拦截，也不会与
-  ///   HttpClient 的 401 自动刷新重发机制叠加成双重刷新；
-  /// - 成功即拿到新鲜 accessToken，避免恢复后首个业务请求立刻触发刷新；
-  /// - 失败（REFRESH_TOKEN_INVALID/REPLAYED）则清凭证回登录页。
+  /// 凭证齐全（三件套 + userInfo）→ 直接恢复登录态。access 是否过期
+  /// 不在此处关心：首个业务请求若 401 过期，由 HttpClient 拦截器
+  /// 无感刷新并重发；refresh 也失效时拦截器回调 [forceLogout] 清凭证
+  /// 回登录页。刷新逻辑唯一入口在拦截器，本类不做任何主动刷新。
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     _accessToken = prefs.getString(_aTokenKey);
@@ -102,41 +100,19 @@ class UserStore extends ChangeNotifier {
     _sessionId = prefs.getString(_sessionIdKey);
     _user = _restoreUserInfo(prefs.getString(_userInfoKey));
 
-    if (_refreshToken != null && _sessionId != null && _user != null) {
-      // 双 token 凭证齐全 → refresh 换新并恢复登录
-      final newToken = await refreshAccessToken();
-      if (newToken != null) {
-        _isLoggedIn = true;
-        debugPrint('[UserStore] init() — 通过 refreshToken 恢复登录');
-      }
-    } else if (_accessToken != null) {
-      // 旧版单 token 残留（无 refreshToken/sessionId）→ validate 兼容恢复
-      await _validateAccessToken();
+    if (_accessToken != null &&
+        _refreshToken != null &&
+        _sessionId != null &&
+        _user != null) {
+      _isLoggedIn = true;
+    } else {
+      // 凭证不齐（旧版单 token 残留 / 数据损坏）：旧 token 已无服务端
+      // 会话可校验，无法恢复，清掉残留回登录页
+      await _clearCredentials();
     }
     _initialized = true;
     debugPrint('[UserStore] init() — isLoggedIn=$_isLoggedIn');
     notifyListeners();
-  }
-
-  /// 旧版单 token 凭证的兼容恢复路径（仅当本地无 refreshToken 时使用）
-  Future<void> _validateAccessToken() async {
-    final response = await HttpClient.instance.get<Map<String, dynamic>>(
-      '/api/auth/user/token/validate',
-      queryParameters: {'token': _accessToken},
-    );
-    if (response.code == 200 && response.data != null) {
-      _user = UserInfo.fromJson(response.data!);
-      _isLoggedIn = true;
-      await _persistCredentials();
-      debugPrint('[UserStore] init() — token 验证通过');
-    } else if (response.code == 401) {
-      // 无 refreshToken 兜底，401 即不可恢复
-      debugPrint('[UserStore] init() — token 失效: ${response.err}');
-      await _clearCredentials();
-    } else {
-      // 网络异常等：保留凭证（下次启动再验），本次按未登录处理
-      debugPrint('[UserStore] init() — 验证 token 失败: ${response.message}');
-    }
   }
 
   // ---- 登录 ----
@@ -182,6 +158,10 @@ class UserStore extends ChangeNotifier {
   /// HttpClient 侧刷新失败 / 收到不可恢复 401 时回调，强制登出回登录页
   static void forceLogout([String? err]) => _instance?._forcedLogout(err);
 
+  /// 调用后端 refresh 接口换新双 token（仅被拦截器经静态入口调用）。
+  /// 成功：更新内存并持久化，返回新 accessToken；
+  /// 失败（refresh 失效 401 / 网络异常）：返回 null —— 清凭证与 UI 通知
+  /// 统一由 [forceLogout] 接管（拦截器收到 null 必调），本方法不做清理。
   Future<String?> _doRefresh() async {
     if (_refreshToken == null || _sessionId == null || _user == null) {
       return null;
@@ -205,12 +185,6 @@ class UserStore extends ChangeNotifier {
     debugPrint(
       '[UserStore] refresh() — 失败: code=${response.code} err=${response.err}',
     );
-    if (response.code == 401) {
-      // REFRESH_TOKEN_INVALID / REFRESH_TOKEN_REPLAYED：凭证不可恢复
-      await _clearCredentials();
-      notifyListeners();
-    }
-    // 网络异常等暂态失败：保留凭证，本次请求按失败处理
     return null;
   }
 
