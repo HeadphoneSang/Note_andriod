@@ -70,7 +70,7 @@ void main() {
     expect(jsonDecode(prefs.getString('user_info')!)['account'], 'tester');
   });
 
-  test('init: 三件套+userInfo 齐全 → 发一次 Bearer 验证请求，通过即恢复登录', () async {
+  test('init: 三件套+userInfo 齐全 → 发一次 Bearer 验证请求（token/validate），通过即恢复登录', () async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('access_token', 'validAcc');
     await prefs.setString('refresh_token', 'ref1');
@@ -78,7 +78,9 @@ void main() {
     await prefs.setString('user_info', jsonEncode(userInfo));
 
     adapter.responder = (options) async {
-      expect(options.path, '/api/note/user/info');
+      expect(options.path, '/api/auth/user/token/validate');
+      expect(options.uri.queryParameters.containsKey('token'), isFalse,
+          reason: 'validate 已 Bearer 化，凭证在头不在 query');
       expect(
         options.headers['Authorization'],
         'Bearer validAcc',
@@ -110,7 +112,7 @@ void main() {
 
     adapter.responder = (options) async {
       switch (options.path) {
-        case '/api/note/user/info':
+        case '/api/auth/user/token/validate':
           if (options.headers['Authorization'] == 'Bearer expiredAcc') {
             return jsonBody({
               'code': 401,
@@ -149,7 +151,7 @@ void main() {
 
     adapter.responder = (options) async {
       switch (options.path) {
-        case '/api/note/user/info':
+        case '/api/auth/user/token/validate':
           return jsonBody({
             'code': 401,
             'err': AuthErrorCodes.expiredNeedRefresh,

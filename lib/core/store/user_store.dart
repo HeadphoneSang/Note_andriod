@@ -89,11 +89,12 @@ class UserStore extends ChangeNotifier {
 
   /// 启动时调用：从本地恢复凭证，并发起**一次验证请求**确认登录态。
   ///
-  /// 验证接口必须是 Bearer 鉴权式（`GET /api/note/user/info`，凭证放
-  /// Authorization 头）：access 过期时网关 401 → HttpClient 拦截器无感
-  /// 刷新并重发（重发带新 Bearer 头）→ 请求成功，init 全程不感知刷新；
-  /// refresh 也失效时拦截器回调 [forceLogout] 清凭证，本方法兜底兜住 401。
-  /// 网络异常等暂态失败则信任本地凭证先进首页（断网不丢登录态）。
+  /// 验证接口 `GET /api/auth/user/token/validate`（后端 009配套 起 Bearer
+  /// 鉴权式并移出网关白名单）：凭证放 Authorization 头由拦截器注入，
+  /// access 过期时网关 401 → 拦截器无感刷新并重发（新 Bearer 头）→ 通过，
+  /// init 全程不感知刷新；refresh 也失效时拦截器回调 [forceLogout] 清凭证，
+  /// 本方法兜底兜住 401。网络异常等暂态失败则信任本地凭证先进首页
+  /// （断网不丢登录态）。
   ///
   /// 刷新逻辑唯一入口在 HttpClient 拦截器，本类不做任何主动刷新。
   Future<void> init() async {
@@ -118,10 +119,10 @@ class UserStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 会话验证：调 Bearer 鉴权的用户信息接口
+  /// 会话验证：调 Bearer 鉴权式的 token 校验接口
   Future<void> _verifySession() async {
     final response = await HttpClient.instance.get<Map<String, dynamic>>(
-      '/api/note/user/info',
+      '/api/auth/user/token/validate',
     );
     if (response.code == 200 && response.data != null) {
       // 凭证有效（含经拦截器无感刷新后续期成功）；顺带刷新本地 userInfo
