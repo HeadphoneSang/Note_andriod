@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:note_for_android/core/network/auth_error_codes.dart';
 import 'package:note_for_android/core/network/http_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -130,15 +131,27 @@ class UserStore extends ChangeNotifier {
       _isLoggedIn = true;
       await _persistCredentials();
       debugPrint('[UserStore] init() — 会话验证通过');
-    } else if (response.code == 401) {
-      // 401 走到这说明刷新也失败了（forceLogout 已清凭证），兜底幂等清理
+      return;
+    }
+    if (response.code == 401 &&
+        _accessToken != null &&
+        AuthErrorCodes.shouldRelogin(response.err)) {
+      // 不可恢复 401（会话失效/账号锁定等）且凭证未被刷新链路清理 → 清掉
       debugPrint('[UserStore] init() — 会话失效: ${response.err}');
       await _clearCredentials();
-    } else {
-      // 网络异常等暂态失败：信任本地凭证先进首页，不丢登录态
-      _isLoggedIn = true;
-      debugPrint('[UserStore] init() — 验证暂态失败(${response.message})，信任本地凭证');
+      return;
     }
+    // 其余均为暂态：401+expired（刷新链路网络抖动，凭证仍有效）、
+    // 网络异常等 → 信任本地凭证先进首页（断网不丢登录态）；
+    // 凭证已被 [_forcedLogout] 清空则保持未登录
+    _isLoggedIn = _accessToken != null &&
+        _refreshToken != null &&
+        _sessionId != null &&
+        _user != null;
+    debugPrint(
+      '[UserStore] init() — 验证暂态失败(${response.code} ${response.err})，'
+      'isLoggedIn=$_isLoggedIn',
+    );
   }
 
   // ---- 登录 ----
@@ -186,8 +199,9 @@ class UserStore extends ChangeNotifier {
 
   /// 调用后端 refresh 接口换新双 token（仅被拦截器经静态入口调用）。
   /// 成功：更新内存并持久化，返回新 accessToken；
-  /// 失败（refresh 失效 401 / 网络异常）：返回 null —— 清凭证与 UI 通知
-  /// 统一由 [forceLogout] 接管（拦截器收到 null 必调），本方法不做清理。
+  /// refresh 确认失效（401）：调 [_forcedLogout] 清凭证回登录页，返回 null；
+  /// 暂态失败（网络异常等）：保留凭证仅返回 null，不踢登录（拦截器对
+  /// null 仅透传原请求错误，登录态不动，下次请求再试）。
   Future<String?> _doRefresh() async {
     if (_refreshToken == null || _sessionId == null || _user == null) {
       return null;
@@ -211,9 +225,17 @@ class UserStore extends ChangeNotifier {
     debugPrint(
       '[UserStore] refresh() — 失败: code=${response.code} err=${response.err}',
     );
+    if (response.code == 401) {
+      // refresh 确认失效（REFRESH_TOKEN_INVALID / REPLAYED）：凭证不可恢复
+      await _forcedLogout(response.err);
+    }
+    // 其余（网络异常等暂态失败）：保留凭证，本次按失败处理
     return null;
   }
 
+  /// 强制登出：清凭证并通知 UI 回登录页。
+  /// 触发方：①拦截器收到不可恢复 401（会话失效/账号锁定等）；
+  /// ②refresh 确认失效（[_doRefresh] 内 401 分支）。
   Future<void> _forcedLogout(String? err) async {
     debugPrint('[UserStore] 强制登出: err=$err');
     await _clearCredentials();

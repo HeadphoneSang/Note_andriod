@@ -142,7 +142,7 @@ void main() {
     expect(prefs.getString('access_token'), 'newAcc');
   });
 
-  test('init: refresh 也失效 → 拦截器刷新失败 → 强制登出，init 兜底清凭证保持未登录', () async {
+  test('init: refresh 也失效（401）→ UserStore 内部强制登出，init 保持未登录', () async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('access_token', 'expiredAcc');
     await prefs.setString('refresh_token', 'deadRef');
@@ -173,6 +173,36 @@ void main() {
     expect(store.accessToken, isNull);
     expect(prefs.getString('access_token'), isNull);
     expect(prefs.getString('refresh_token'), isNull);
+  });
+
+  test('init: access 过期 + refresh 暂态失败（网络抖动）→ 保留凭证信任本地，不误踢登录', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('access_token', 'expiredAcc');
+    await prefs.setString('refresh_token', 'stillValidRef');
+    await prefs.setString('session_id', 'ses1');
+    await prefs.setString('user_info', jsonEncode(userInfo));
+
+    adapter.responder = (options) async {
+      switch (options.path) {
+        case '/api/auth/user/token/validate':
+          return jsonBody({
+            'code': 401,
+            'err': AuthErrorCodes.expiredNeedRefresh,
+          }, 401);
+        case '/api/auth/user/refresh':
+          // 网络抖动：网关 503（非 401，refresh 未被判定失效）
+          return ResponseBody.fromString('gateway timeout', 504);
+        default:
+          fail('unexpected path: ${options.path}');
+      }
+    };
+
+    final store = UserStore();
+    await store.init();
+
+    expect(store.isLoggedIn, isTrue, reason: 'refresh 仍有效，暂态失败不得清凭证');
+    expect(store.accessToken, 'expiredAcc');
+    expect(prefs.getString('refresh_token'), 'stillValidRef');
   });
 
   test('init: 验证请求网络异常（暂态）→ 信任本地凭证先进首页，不丢登录态', () async {

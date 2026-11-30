@@ -675,14 +675,15 @@ class _TokenInterceptor extends Interceptor {
     final is401 = err.response?.statusCode == 401;
 
     // 非目标场景直接放行：已重试过 / 非 401 / 白名单接口（含 refresh 自身）
-    if (options.extra[_retriedExtra] == true || !is401 ||
+    if (options.extra[_retriedExtra] == true ||
+        !is401 ||
         kAuthFreePaths.contains(options.path)) {
       handler.next(err);
       return;
     }
 
-    final errCode = HttpClient._decodeBodyMap(err.response?.data)?['err']
-        as String?;
+    final errCode =
+        HttpClient._decodeBodyMap(err.response?.data)?['err'] as String?;
 
     if (errCode != AuthErrorCodes.expiredNeedRefresh) {
       // 不可恢复的 401 → 强制登出（清凭证、回登录页由外部实现）
@@ -705,14 +706,18 @@ class _TokenInterceptor extends Interceptor {
     }
 
     if (tokenToUse == null || tokenToUse.isEmpty) {
-      // 刷新失败（refresh 已失效 / 网络异常）→ 强制登出
-      _tokenProvider?.onForcedLogout?.call(errCode);
+      // 刷新失败：不踢登录 —— refresh 确认失效时由刷新实现方（UserStore）
+      // 自行清理凭证；暂态失败（网络抖动）应保留登录态。此处仅透传原错误。
       handler.next(err);
       return;
     }
 
     // 用新 token 重发原请求（只重试一次）
     try {
+      // FormData 发送时已 finalize，不可二次消费，重发前必须 clone
+      // （dio 5.x FormData.clone() 专为重试场景设计）
+      final data = options.data;
+      if (data is FormData) options.data = data.clone();
       final response = await _dio.fetch<dynamic>(
         options
           ..headers['Authorization'] = 'Bearer $tokenToUse'
@@ -790,10 +795,13 @@ class TokenProvider {
   ///
   /// 应调用后端 refresh 接口换新双 token 并持久化：
   /// - 成功 → 返回新的 accessToken；
-  /// - 失败 → 返回 null（由 [onForcedLogout] 接管后续登出）。
+  /// - 失败 → 返回 null。refresh **确认失效**（401）时的凭证清理与 UI 通知
+  ///   由实现方自行完成（如 UserStore 内部调 forceLogout）；暂态失败
+  ///   （网络抖动）应保留凭证。拦截器对 null 仅透传原请求错误，不踢登录。
   final Future<String?> Function()? refreshToken;
 
-  /// 强制登出回调（不可恢复的 401 或刷新失败时触发）
+  /// 强制登出回调（拦截器收到不可恢复 401 时触发：
+  /// 会话失效 / 账号锁定 / 凭证非法等，非 EXPIRED_NEED_REFRESH 的全部情况）
   ///
   /// err 为后端下发的机器可读错误码（见 [AuthErrorCodes]），可为 null。
   final void Function(String? err)? onForcedLogout;

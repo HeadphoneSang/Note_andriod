@@ -121,7 +121,9 @@ void main() {
     expect(logoutErrs, [AuthErrorCodes.tokenInvalidated]);
   });
 
-  test('刷新失败（refresh 回调返回 null）→ 强制登出，原请求按失败返回', () async {
+  test('刷新失败（refresh 回调返回 null）→ 不踢登录，原错误透传', () async {
+    // 暂态失败（网络抖动）时凭证仍有效，是否登出由刷新实现方在
+    // "refresh 确认失效(401)"时自行决定；拦截器对 null 仅透传
     refreshResult = '';
     adapter.responder = (options) async => expired401();
 
@@ -130,7 +132,25 @@ void main() {
     expect(res.isSuccess, isFalse);
     expect(res.err, AuthErrorCodes.expiredNeedRefresh);
     expect(refreshCalls, 1);
-    expect(logoutErrs, [AuthErrorCodes.expiredNeedRefresh]);
+    expect(logoutErrs, isEmpty, reason: '暂态刷新失败不得强制登出');
+  });
+
+  test('重发 FormData 请求时 clone，不因已 finalize 而崩溃', () async {
+    adapter.responder = (options) async {
+      if (options.headers['Authorization'] == 'Bearer old') {
+        return expired401();
+      }
+      return jsonBody({'code': 200, 'message': 'ok'}, 200);
+    };
+
+    final res = await HttpClient.instance.upload(
+      '/api/note/upload',
+      formData: FormData.fromMap({
+        'file': MultipartFile.fromString('content'),
+      }),
+    );
+
+    expect(res.code, 200, reason: 'FormData 已 finalize，重发必须 clone 才能成功');
   });
 
   test('白名单 refresh 接口自身 401 → 不触发刷新（防死循环），不触发登出', () async {
