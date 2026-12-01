@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+import 'auth_error_codes.dart';
+
 // ════════════════════════════════════════════════════════════════════════════
 //  ApiResponse — 统一的后端响应模型
 //  后端无论返回什么格式（标准 JSON 或纯字符串），都包装成这个对象返回给 UI 层
@@ -21,6 +23,8 @@ class ApiResponse<T> {
   /// 业务状态码（通常是后端 JSON 里的 "code" 字段，如 200/400/500）
   final int? code;
 
+  final String? err;
+
   /// 后端返回的提示消息（通常是后端 JSON 里的 "message" 字段）
   final String? message;
 
@@ -32,6 +36,7 @@ class ApiResponse<T> {
 
   const ApiResponse({
     this.code,
+    this.err,
     this.message,
     this.data,
     required this.isSuccess,
@@ -40,24 +45,36 @@ class ApiResponse<T> {
   /// 快速创建一个成功响应
   ///
   /// 用法: ApiResponse.success(data)
-  factory ApiResponse.success(T? data, {int? code, String? message}) {
+  factory ApiResponse.success(
+    T? data, {
+    int? code,
+    String? message,
+    String? err,
+  }) {
     return ApiResponse(
       isSuccess: true,
       data: data,
       code: code,
       message: message,
+      err: err,
     );
   }
 
   /// 快速创建一个失败响应
   ///
   /// 用法: ApiResponse.failure(message: '网络异常')
-  factory ApiResponse.failure({int? code, String? message, T? data}) {
+  factory ApiResponse.failure({
+    int? code,
+    String? message,
+    String? err,
+    T? data,
+  }) {
     return ApiResponse(
       isSuccess: false,
       data: data,
       code: code,
       message: message ?? '请求失败',
+      err: err,
     );
   }
 
@@ -149,7 +166,7 @@ class HttpClient {
     // 挂载内置拦截器（按顺序执行）
     _dio.interceptors.addAll([
       _LogInterceptor(), // ① 日志：打印每次请求和响应
-      _TokenInterceptor(tokenProvider), // ② Token：自动加 Authorization 头
+      _TokenInterceptor(tokenProvider, _dio), // ② Token：注入 Bearer + 401 无感刷新重试
       _ErrorInterceptor(), // ③ 错误：统一处理网络异常
       ...?interceptors, // ④ 外部传入的自定义拦截器（如果有）
     ]);
@@ -375,6 +392,7 @@ class HttpClient {
       // 标准 JSON 响应体：{ "code": 200, "message": "ok", "data": ... }
       return ApiResponse<T>(
         isSuccess: true,
+        err: data['err'] as String?,
         code: data['code'] as int? ?? response.statusCode,
         message: data['message'] as String?,
         data: data['data'] as T?,
@@ -391,7 +409,7 @@ class HttpClient {
   ApiResponse<T> _handleDioError<T>(DioException e) {
     String message;
     int? statusCode;
-
+    String? errCode;
     switch (e.type) {
       case DioExceptionType.connectionTimeout:
         message = '连接超时'; // 客户端发出请求后，规定时间内没连上服务器
@@ -402,13 +420,15 @@ class HttpClient {
       case DioExceptionType.badResponse:
         // 服务器返回了 HTTP 错误码（4xx / 5xx）
         statusCode = e.response?.statusCode;
-        final body = e.response?.data;
-        if (body is Map<String, dynamic>) {
+        final bodyMap = _decodeBodyMap(e.response?.data);
+        if (bodyMap != null) {
           // 如果后端返回了 JSON 错误体，优先取其中的 message 字段
           message =
-              body['message'] as String? ?? _httpStatusMessage(statusCode);
+              bodyMap['message'] as String? ?? _httpStatusMessage(statusCode);
+          errCode = bodyMap['err'] as String? ?? '';
         } else {
           message = _httpStatusMessage(statusCode);
+          errCode = '';
         }
       case DioExceptionType.cancel:
         message = '请求已取消'; // 主动调用了 cancelToken.cancel()
@@ -420,7 +440,28 @@ class HttpClient {
         message = '网络异常'; // 兜底：未知错误类型
     }
 
-    return ApiResponse<T>.failure(code: statusCode, message: message);
+    return ApiResponse<T>.failure(
+      code: statusCode,
+      message: message,
+      err: errCode,
+    );
+  }
+
+  /// 解析响应体为 Map：兼容 plain（字符串 JSON）与普通（Map）两种形态
+  ///
+  /// 本客户端 responseType=plain，错误响应的 body 是原始 JSON 字符串，
+  /// 需先 decode 才能取出 err / message 字段。
+  static Map<String, dynamic>? _decodeBodyMap(dynamic body) {
+    if (body is Map<String, dynamic>) return body;
+    if (body is String && body.trim().isNotEmpty) {
+      try {
+        final decoded = json.decode(body);
+        if (decoded is Map<String, dynamic>) return decoded;
+      } catch (_) {
+        // 非 JSON 文本，忽略
+      }
+    }
+    return null;
   }
 
   /// HTTP 状态码 → 中文说明
@@ -572,34 +613,140 @@ class _LogInterceptor extends Interceptor {
   }
 }
 
-/// Token 拦截器 — 自动在请求头中注入 Authorization
+/// 鉴权白名单路径（逻辑对齐后端网关 GlobalJwtFilter 的 WHITE_LIST）
 ///
-/// 请求发出前，自动从 [TokenProvider] 获取 Token，并写入请求头。
-/// 收到 401 响应时，触发 [TokenProvider.onTokenExpired] 回调，
-/// 外部可以在回调里执行 Token 刷新逻辑。
+/// 这些接口在用户**无凭证阶段**调用（登录 / 注册 / 刷新 / 验证码）：
+/// - 不注入 Authorization 头；
+/// - 收到 401 也不触发自动刷新（否则 refresh 自身 401 会形成死循环）。
+const Set<String> kAuthFreePaths = <String>{
+  '/api/auth/user/login',
+  '/api/auth/user/register',
+  '/api/auth/user/refresh',
+  '/api/auth/user/send-email-code',
+  '/api/auth/user/email-login',
+  '/api/auth/captcha',
+};
+
+/// Token 拦截器 — 自动注入 Authorization + 401 无感刷新重试
+///
+/// 请求发出前，从 [TokenProvider] 获取 accessToken 注入请求头。
+/// 收到 401 时按后端 `Result.err` 分流（见 [AuthErrorCodes]）：
+/// - `EXPIRED_NEED_REFRESH`：调用 [TokenProvider.refreshToken] 换新双 token，
+///   成功后用新 accessToken **自动重发原请求**（用户无感，仅重试一次）；
+/// - 其他 401（会话失效 / 账号锁定 / 凭证非法）：触发
+///   [TokenProvider.onForcedLogout] 强制登出，错误继续抛给调用方。
+///
+/// 并发防护：
+/// - **单飞锁**：多个请求同时 401 时只发一次 refresh，其余复用同一 Future；
+/// - **防重放**：请求发出后若 token 已被其他请求换新（发出的 Authorization
+///   ≠ 当前 getToken），直接用新 token 重发而不再刷新 —— 后端 refreshToken
+///   是旋转式的，旧 token 刷新一次即失效，重复使用会触发
+///   REFRESH_TOKEN_REPLAYED 销毁整个会话。
 class _TokenInterceptor extends Interceptor {
+  /// 重试标记：防止刷新后的重发请求再次 401 时无限循环
+  static const _retriedExtra = '_auth_retried_';
+
   final TokenProvider? _tokenProvider;
 
-  _TokenInterceptor(this._tokenProvider);
+  /// 用于重发原请求
+  final Dio _dio;
+
+  /// 进行中的刷新 Future（单飞锁）
+  Future<String?>? _refreshing;
+
+  _TokenInterceptor(this._tokenProvider, this._dio);
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
-    // 从外部获取当前 Token
-    final token = _tokenProvider?.getToken();
-    if (token != null && token.isNotEmpty) {
-      // 注入 Authorization: Bearer xxx
-      options.headers['Authorization'] = 'Bearer $token';
+    if (!kAuthFreePaths.contains(options.path)) {
+      // 从外部获取当前 Token
+      final token = _tokenProvider?.getToken();
+      if (token != null && token.isNotEmpty) {
+        // 注入 Authorization: Bearer xxx
+        options.headers['Authorization'] = 'Bearer $token';
+      }
     }
     handler.next(options);
   }
 
   @override
-  void onError(DioException err, ErrorInterceptorHandler handler) {
-    // 401 = Token 过期或无效 → 触发刷新回调
-    if (err.response?.statusCode == 401) {
-      _tokenProvider?.onTokenExpired?.call(err);
+  void onError(DioException err, ErrorInterceptorHandler handler) async {
+    final options = err.requestOptions;
+    final is401 = err.response?.statusCode == 401;
+
+    // 非目标场景直接放行：已重试过 / 非 401 / 白名单接口（含 refresh 自身）
+    if (options.extra[_retriedExtra] == true ||
+        !is401 ||
+        kAuthFreePaths.contains(options.path)) {
+      handler.next(err);
+      return;
     }
-    handler.next(err);
+
+    final errCode =
+        HttpClient._decodeBodyMap(err.response?.data)?['err'] as String?;
+
+    if (errCode != AuthErrorCodes.expiredNeedRefresh) {
+      // 不可恢复的 401 → 强制登出（清凭证、回登录页由外部实现）
+      _tokenProvider?.onForcedLogout?.call(errCode);
+      handler.next(err);
+      return;
+    }
+
+    // access 过期 → 无感刷新后重发原请求
+    final sentToken = _bearerTokenOf(options.headers['Authorization']);
+    final currentToken = _tokenProvider?.getToken();
+    final String? tokenToUse;
+    if (sentToken != null &&
+        currentToken != null &&
+        sentToken != currentToken) {
+      // 其他请求已完成刷新 → 直接复用新 token，严禁再次刷新（防重放）
+      tokenToUse = currentToken;
+    } else {
+      tokenToUse = await _refreshOnce();
+    }
+
+    if (tokenToUse == null || tokenToUse.isEmpty) {
+      // 刷新失败：不踢登录 —— refresh 确认失效时由刷新实现方（UserStore）
+      // 自行清理凭证；暂态失败（网络抖动）应保留登录态。此处仅透传原错误。
+      handler.next(err);
+      return;
+    }
+
+    // 用新 token 重发原请求（只重试一次）
+    try {
+      // FormData 发送时已 finalize，不可二次消费，重发前必须 clone
+      // （dio 5.x FormData.clone() 专为重试场景设计）
+      final data = options.data;
+      if (data is FormData) options.data = data.clone();
+      final response = await _dio.fetch<dynamic>(
+        options
+          ..headers['Authorization'] = 'Bearer $tokenToUse'
+          ..extra[_retriedExtra] = true,
+      );
+      handler.resolve(response);
+    } on DioException catch (e) {
+      handler.next(e);
+    } catch (_) {
+      handler.next(err);
+    }
+  }
+
+  /// 单飞锁：并发多个 401 时只触发一次刷新，全部复用同一结果
+  Future<String?> _refreshOnce() {
+    final pending = _refreshing;
+    if (pending != null) return pending;
+    final future =
+        (_tokenProvider?.refreshToken?.call() ?? Future<String?>.value(null))
+            .whenComplete(() => _refreshing = null);
+    _refreshing = future;
+    return future;
+  }
+
+  static String? _bearerTokenOf(dynamic header) {
+    if (header is String && header.startsWith('Bearer ')) {
+      return header.substring('Bearer '.length);
+    }
+    return null;
   }
 }
 
@@ -632,21 +779,36 @@ class _ErrorInterceptor extends Interceptor {
 /// ```dart
 /// HttpClient.init(
 ///   tokenProvider: TokenProvider(
-///     getToken: () => prefs.getString('token'),
-///     onTokenExpired: (err) => _refreshToken(),
+///     getToken: () => store.accessToken,
+///     refreshToken: () => store.refreshTokens(),
+///     onForcedLogout: (err) => store.forceLogout(err),
 ///   ),
 /// );
 /// ```
 class TokenProvider {
-  /// 获取当前 Token（每次请求前自动调用）
+  /// 获取当前 accessToken（每次请求前自动调用）
   ///
   /// 返回 null 或空字符串时不注入 Authorization 头。
   final String? Function() getToken;
 
-  /// Token 过期回调（收到 401 时自动触发）
+  /// 刷新 Token（收到 401 + EXPIRED_NEED_REFRESH 时自动触发）
   ///
-  /// 可在回调中执行刷新 Token 的逻辑，刷新成功后重试原请求。
-  final void Function(DioException error)? onTokenExpired;
+  /// 应调用后端 refresh 接口换新双 token 并持久化：
+  /// - 成功 → 返回新的 accessToken；
+  /// - 失败 → 返回 null。refresh **确认失效**（401）时的凭证清理与 UI 通知
+  ///   由实现方自行完成（如 UserStore 内部调 forceLogout）；暂态失败
+  ///   （网络抖动）应保留凭证。拦截器对 null 仅透传原请求错误，不踢登录。
+  final Future<String?> Function()? refreshToken;
 
-  const TokenProvider({required this.getToken, this.onTokenExpired});
+  /// 强制登出回调（拦截器收到不可恢复 401 时触发：
+  /// 会话失效 / 账号锁定 / 凭证非法等，非 EXPIRED_NEED_REFRESH 的全部情况）
+  ///
+  /// err 为后端下发的机器可读错误码（见 [AuthErrorCodes]），可为 null。
+  final void Function(String? err)? onForcedLogout;
+
+  const TokenProvider({
+    required this.getToken,
+    this.refreshToken,
+    this.onForcedLogout,
+  });
 }
