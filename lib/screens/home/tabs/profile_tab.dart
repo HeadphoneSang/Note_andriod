@@ -46,7 +46,7 @@ class ProfileTab extends StatelessWidget {
             CircleAvatar(
               radius: 40,
               backgroundImage: hasAvatar ? NetworkImage(user.avatar!) : null,
-              onBackgroundImageError: hasAvatar ? (_, __) {} : null,
+              onBackgroundImageError: hasAvatar ? (_, _) {} : null,
               child: hasAvatar ? null : const Icon(Icons.person, size: 40),
             ),
             const SizedBox(height: 12),
