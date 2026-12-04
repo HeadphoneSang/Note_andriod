@@ -45,9 +45,20 @@ class ProfileTab extends StatelessWidget {
           children: [
             CircleAvatar(
               radius: 40,
-              backgroundImage: hasAvatar ? NetworkImage(user.avatar!) : null,
-              onBackgroundImageError: hasAvatar ? (_, _) {} : null,
-              child: hasAvatar ? null : const Icon(Icons.person, size: 40),
+              backgroundColor: Colors.grey.shade200,
+              child: hasAvatar
+                  ? ClipOval(
+                      child: Image.network(
+                        user.avatar!,
+                        width: 80,
+                        height: 80,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) {
+                          return const Icon(Icons.person, size: 40);
+                        },
+                      ),
+                    )
+                  : const Icon(Icons.person, size: 40),
             ),
             const SizedBox(height: 12),
             Row(
@@ -63,7 +74,10 @@ class ProfileTab extends StatelessWidget {
                 if (user.gender.isNotEmpty) ...[
                   const SizedBox(width: 8),
                   Chip(
-                    label: Text(user.gender, style: const TextStyle(fontSize: 12)),
+                    label: Text(
+                      user.gender,
+                      style: const TextStyle(fontSize: 12),
+                    ),
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -123,8 +137,7 @@ class ProfileTab extends StatelessWidget {
               leading: Icon(icon),
               title: Text(label),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () =>
-                  ToastUtil.info(context, title: '「$label」功能开发中'),
+              onTap: () => ToastUtil.info(context, title: '「$label」功能开发中'),
             ),
         ],
       ),
